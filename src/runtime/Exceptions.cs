@@ -77,13 +77,15 @@ namespace Python.Runtime
         /// __getattr__ implementation, and thus dereferencing a NULL
         /// pointer.
         /// </summary>
-        internal static bool SetArgsAndCause(BorrowedReference ob, Exception e)
+        internal static bool SetArgsAndCause(BorrowedReference ob, Exception e) => SetArgsAndCause(ob, e, e.Message);
+
+        internal static bool SetArgsAndCause(BorrowedReference ob, Exception e, string message)
         {
             NewReference args;
-            if (!string.IsNullOrEmpty(e.Message))
+            if (!string.IsNullOrEmpty(message))
             {
                 args = Runtime.PyTuple_New(1);
-                using var msg = Runtime.PyString_FromString(e.Message);
+                using var msg = Runtime.PyString_FromString(message);
                 Runtime.PyTuple_SetItem(args.Borrow(), 0, msg.StealOrThrow());
             }
             else
@@ -102,7 +104,10 @@ namespace Python.Runtime
             if (e.InnerException != null)
             {
                 // Note: For an AggregateException, InnerException is only the first of the InnerExceptions.
-                using var cause = CLRObject.GetReference(e.InnerException);
+                // a generated inner exception keeps its Python object
+                using var cause = e.InnerException is IPythonDerivedType derived
+                    ? ClassDerivedObject.ToPython(derived)
+                    : CLRObject.GetReference(e.InnerException);
                 Runtime.PyException_SetCause(ob, cause.Steal());
             }
 

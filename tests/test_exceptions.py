@@ -726,6 +726,23 @@ class ChildCreatedError(CreatedError):
     def __init__(self):
         pass
 
+class DelayedError(ClrException):
+    __namespace__ = "Python.Test.DotNetCreatedExceptions"
+    @clr.clrmethod(None, [str])
+    def __init__(self, text):
+        self.text = text
+    def get_Message(self):
+        return self.text
+
+class CollectingError(ClrException):
+    __namespace__ = "Python.Test.DotNetCreatedExceptions"
+    def __init__(self):
+        pass
+    def get_Message(self):
+        GC.Collect()
+        GC.WaitForPendingFinalizers()
+        return "collected"
+
 def check(name, error):
     cause = error.__cause__
     print(name, error.Message, error.args, cause.Message if cause is not None else None,
@@ -737,6 +754,21 @@ check("activator", Activator.CreateInstance(created, Array[Object](["custom mess
 check("constructor info", created.GetConstructor(Array[Type]([String])).Invoke(Array[Object](["message only"])))
 check("parameterless", Activator.CreateInstance(created))
 check("child", Activator.CreateInstance(clr.GetClrType(ChildCreatedError), Array[Object](["child message", inner])))
+
+# .NET construction doesn't run __init__: the caller runs it after the constructor
+delayed = Activator.CreateInstance(clr.GetClrType(DelayedError), Array[Object](["base message"]))
+delayed.GetType().GetMethod("__init__").Invoke(delayed, Array[Object](["initialized"]))
+check("delayed", delayed)
+
+collecting = Activator.CreateInstance(clr.GetClrType(CollectingError), Array[Object](["collecting message"]))
+GC.Collect()
+GC.WaitForPendingFinalizers()
+print("collecting", Object.GetType(collecting).Name, collecting.Message, collecting.args)
+
+generated_inner = Activator.CreateInstance(created, Array[Object](["generated inner"]))
+generated_inner.tag = "tagged"
+outer = Activator.CreateInstance(created, Array[Object](["outer", generated_inner]))
+print("generated cause", outer.__cause__ is generated_inner, outer.__cause__.tag)
 """
 
 
@@ -747,9 +779,12 @@ def test_namespaced_exception_subclass_created_from_dotnet():
     output = _run_namespaced_exception_script(_NAMESPACED_EXCEPTION_FROM_DOTNET_SCRIPT)
 
     default = "Exception of type 'Python.Test.DotNetCreatedExceptions.CreatedError' was thrown."
-    assert output[-4:] == [
+    assert output[-7:] == [
         "activator custom message ('custom message',) inner inner",
         "constructor info message only ('message only',) None None",
         f"parameterless {default} ({default!r},) None None",
         "child child message ('child message',) inner inner",
+        "delayed initialized ('base message',) None None",
+        "collecting CollectingError collected ('collecting message',)",
+        "generated cause True tagged",
     ]

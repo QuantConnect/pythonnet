@@ -929,10 +929,33 @@ namespace Python.Runtime
             {
                 return;
             }
-            using var gil = Py.GIL();
-            if (!Exceptions.SetArgsAndCause(GetPyObj(obj).CheckRun(), exception))
+            // .NET construction doesn't run the Python __init__, which Python overrides of Message may rely on:
+            // read it without them, as when the Python object was created
+            var pyObj = GetPyObj(obj);
+            SetPyObj(obj, BorrowedReference.Null);
+            string message;
+            try
             {
-                throw PythonException.ThrowLastAsClrException();
+                message = exception.Message;
+            }
+            finally
+            {
+                SetPyObj(obj, pyObj.CheckRun());
+            }
+
+            using var gil = Py.GIL();
+            // owned while they're set
+            using var pySelf = new PyObject(pyObj.CheckRun());
+            try
+            {
+                if (!Exceptions.SetArgsAndCause(pySelf.Reference, exception, message))
+                {
+                    Exceptions.Clear();
+                }
+            }
+            catch (PythonException)
+            {
+                // such as a message Python can't hold: the exception keeps the args it was created with
             }
         }
 
