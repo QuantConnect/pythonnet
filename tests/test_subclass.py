@@ -703,11 +703,12 @@ def test_namespaced_subclass_del_can_be_assigned():
     class PlainSubclass(AssignedDel):
         pass
 
+    # the subclass first, so its assignment replaces the inherited __del__ rather than one assigned in Python
     calls = []
-    for cls in (AssignedDel, PlainSubclass):
+    for cls in (PlainSubclass, AssignedDel):
         cls.__del__ = lambda self, cls=cls: calls.append(cls)
         cls().__del__()
-    assert calls == [AssignedDel, PlainSubclass]
+    assert calls == [PlainSubclass, AssignedDel]
 
 
 @pytest.mark.parametrize("cycle", ["none", "self", "resurrected"])
