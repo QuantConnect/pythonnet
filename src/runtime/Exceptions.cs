@@ -113,10 +113,15 @@ namespace Python.Runtime
             {
                 // Note: For an AggregateException, InnerException is only the first of the InnerExceptions.
                 // a generated inner exception keeps its Python object, when it has one in this runtime
+                // whose CLR wrapper is still alive: .NET may have collected the weak wrapper meanwhile
                 var peer = e.InnerException is IPythonDerivedType derived ? PythonDerivedType.GetPyObj(derived) : default;
-                using var cause = peer.Ref != null && peer.Run == Runtime.GetRun()
+                var wrapper = peer.Ref != null && peer.Run == Runtime.GetRun()
+                    ? ManagedType.GetManagedObject(peer.CheckRun())
+                    : null;
+                using var cause = wrapper != null
                     ? ClassDerivedObject.ToPython((IPythonDerivedType)e.InnerException)
                     : CLRObject.GetReference(e.InnerException);
+                GC.KeepAlive(wrapper);
                 Runtime.PyException_SetCause(ob, cause.Steal());
             }
 
