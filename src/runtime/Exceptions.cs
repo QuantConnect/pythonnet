@@ -85,12 +85,16 @@ namespace Python.Runtime
             if (!string.IsNullOrEmpty(message ?? e.Message))
             {
                 using var msg = Runtime.PyString_FromString(message ?? e.Message);
-                if (msg.IsNull() && message != null)
+                if (msg.IsNull())
                 {
-                    return false;
+                    if (message != null)
+                    {
+                        return false;
+                    }
+                    throw PythonException.ThrowLastAsClrException();
                 }
                 args = Runtime.PyTuple_New(1);
-                Runtime.PyTuple_SetItem(args.Borrow(), 0, msg.StealOrThrow());
+                Runtime.PyTuple_SetItem(args.Borrow(), 0, msg.Steal());
             }
             else
             {

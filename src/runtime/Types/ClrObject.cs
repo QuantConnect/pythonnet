@@ -20,7 +20,8 @@ namespace Python.Runtime
         static NewReference Create(object ob, BorrowedReference tp)
         {
             Debug.Assert(tp != null);
-            var py = Runtime.PyType_GenericAlloc(tp, 0);
+            // freed when reading or converting an exception's Message throws
+            using var py = Runtime.PyType_GenericAlloc(tp, 0);
 
             var self = new CLRObject(ob);
 
@@ -32,7 +33,7 @@ namespace Python.Runtime
             // slot if wrapping a CLR exception
             if (ob is Exception e) Exceptions.SetArgsAndCause(py.Borrow(), e);
 
-            return py;
+            return py.Move();
         }
 
         CLRObject(object inst)

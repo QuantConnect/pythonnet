@@ -939,6 +939,8 @@ namespace Python.Runtime
             string message;
             try
             {
+                // a .NET Message may wait on another thread that runs Python code
+                using var threads = Py.AllowThreads();
                 message = exception.Message ?? string.Empty;
             }
             catch (Exception)
@@ -958,9 +960,10 @@ namespace Python.Runtime
                     Exceptions.Clear();
                 }
             }
-            catch (PythonException)
+            catch (Exception)
             {
-                // the exception keeps the args it was created with
+                // such as an inner exception whose Message throws: construction succeeds as when
+                // the exception was created, without a cause
             }
         }
 
