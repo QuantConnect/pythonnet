@@ -448,7 +448,8 @@ namespace Python.Runtime
             }
 
             // add the destructor so the python object created in the constructor gets destroyed,
-            // then runs the base type's finalizer, unless PyFinalize defers it
+            // after the base class finalizers, which may still call the Python overrides.
+            // Unless PyDeferFinalization defers both until .NET finalizes the object again.
             MethodBuilder methodBuilder = typeBuilder.DefineMethod("Finalize",
                 MethodAttributes.Family |
                 MethodAttributes.Virtual |
@@ -460,11 +461,13 @@ namespace Python.Runtime
             Label deferred = il.DefineLabel();
             il.Emit(OpCodes.Ldarg_0);
 #pragma warning disable CS0618 // PythonDerivedType is for internal use only
-            il.Emit(OpCodes.Call, typeof(PythonDerivedType).GetMethod(nameof(PyFinalize)));
-#pragma warning restore CS0618 // PythonDerivedType is for internal use only
-            il.Emit(OpCodes.Brfalse_S, deferred);
+            il.Emit(OpCodes.Call, typeof(PythonDerivedType).GetMethod(nameof(PyDeferFinalization)));
+            il.Emit(OpCodes.Brtrue_S, deferred);
             il.Emit(OpCodes.Ldarg_0);
             il.Emit(OpCodes.Call, baseClass.GetMethod("Finalize", BindingFlags.NonPublic | BindingFlags.Instance));
+            il.Emit(OpCodes.Ldarg_0);
+            il.Emit(OpCodes.Call, typeof(PythonDerivedType).GetMethod(nameof(PyFinalize)));
+#pragma warning restore CS0618 // PythonDerivedType is for internal use only
             il.MarkLabel(deferred);
             il.Emit(OpCodes.Ret);
 
@@ -1106,25 +1109,36 @@ namespace Python.Runtime
         }
 
         /// <summary>
-        /// Called by the .NET finalizer of a Python derived type
+        /// Called by the .NET finalizer of a Python derived type, before the base type's finalizer
         /// </summary>
         /// <returns>
-        /// Whether the base type's finalizer runs now. When Python may still reference the Python object,
-        /// .NET finalizes the object again once <see cref="Finalize(IntPtr, object, bool)"/> handled it.
+        /// Whether the finalization waits until <see cref="Finalize(IntPtr, object, bool)"/> handled it,
+        /// because Python may still reference the Python object: .NET then finalizes the object again.
         /// </returns>
-        public static bool PyFinalize(IPythonDerivedType obj)
+        public static bool PyDeferFinalization(IPythonDerivedType obj)
         {
             var self = GetPyObj(obj);
-            if (ClassDerivedObject.DeferFinalization(self.RawObj, out bool keptReference))
+            if (!ClassDerivedObject.DeferFinalization(self.RawObj, out bool keptReference))
             {
-                Finalizer.Instance.AddDerivedFinalizedObject(ref self.RawObj, self.Run, obj, keptReference);
                 return false;
             }
+            Finalizer.Instance.AddDerivedFinalizedObject(ref self.RawObj, self.Run, obj, keptReference);
+            return true;
+        }
 
+        public static void PyFinalize(IPythonDerivedType obj)
+        {
             // the C# object is being destroyed which must mean there are no more
             // references to the Python object as well
+            var self = GetPyObj(obj);
+            // every generated type in a chain of Python subclasses has its own Finalize calling this on the
+            // same object, once the finalizers of its base classes ran: only the first one queues its Python object
+            if (self.Ref == null)
+            {
+                return;
+            }
             Finalizer.Instance.AddDerivedFinalizedObject(ref self.RawObj, self.Run);
-            return true;
+            SetPyObj(obj, BorrowedReference.Null);
         }
 
         /// <param name="derived">The Python object</param>
