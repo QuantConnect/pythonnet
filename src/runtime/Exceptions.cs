@@ -77,15 +77,19 @@ namespace Python.Runtime
         /// __getattr__ implementation, and thus dereferencing a NULL
         /// pointer.
         /// </summary>
-        internal static bool SetArgsAndCause(BorrowedReference ob, Exception e) => SetArgsAndCause(ob, e, e.Message);
-
-        internal static bool SetArgsAndCause(BorrowedReference ob, Exception e, string message)
+        /// <param name="message">the message read by the refresh of an exception created from .NET,
+        /// which reports a message Python can't hold by returning false</param>
+        internal static bool SetArgsAndCause(BorrowedReference ob, Exception e, string? message = null)
         {
             NewReference args;
-            if (!string.IsNullOrEmpty(message))
+            if (!string.IsNullOrEmpty(message ?? e.Message))
             {
+                using var msg = Runtime.PyString_FromString(message ?? e.Message);
+                if (msg.IsNull() && message != null)
+                {
+                    return false;
+                }
                 args = Runtime.PyTuple_New(1);
-                using var msg = Runtime.PyString_FromString(message);
                 Runtime.PyTuple_SetItem(args.Borrow(), 0, msg.StealOrThrow());
             }
             else
@@ -104,9 +108,10 @@ namespace Python.Runtime
             if (e.InnerException != null)
             {
                 // Note: For an AggregateException, InnerException is only the first of the InnerExceptions.
-                // a generated inner exception keeps its Python object
-                using var cause = e.InnerException is IPythonDerivedType derived
-                    ? ClassDerivedObject.ToPython(derived)
+                // a generated inner exception keeps its Python object, when it has one in this runtime
+                var peer = e.InnerException is IPythonDerivedType derived ? PythonDerivedType.GetPyObj(derived) : default;
+                using var cause = peer.Ref != null && peer.Run == Runtime.GetRun()
+                    ? ClassDerivedObject.ToPython((IPythonDerivedType)e.InnerException)
                     : CLRObject.GetReference(e.InnerException);
                 Runtime.PyException_SetCause(ob, cause.Steal());
             }

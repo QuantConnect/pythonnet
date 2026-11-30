@@ -929,6 +929,9 @@ namespace Python.Runtime
             {
                 return;
             }
+            using var gil = Py.GIL();
+            // a strong reference while it's refreshed: the Python object starts with a weak one
+            using var pySelf = ClassDerivedObject.ToPython(obj);
             // .NET construction doesn't run the Python __init__, which Python overrides of Message may rely on:
             // read it without them, as when the Python object was created
             var pyObj = GetPyObj(obj);
@@ -936,26 +939,28 @@ namespace Python.Runtime
             string message;
             try
             {
-                message = exception.Message;
+                message = exception.Message ?? string.Empty;
+            }
+            catch (Exception)
+            {
+                // the exception keeps the args it was created with
+                return;
             }
             finally
             {
                 SetPyObj(obj, pyObj.CheckRun());
             }
 
-            using var gil = Py.GIL();
-            // owned while they're set
-            using var pySelf = new PyObject(pyObj.CheckRun());
             try
             {
-                if (!Exceptions.SetArgsAndCause(pySelf.Reference, exception, message))
+                if (!Exceptions.SetArgsAndCause(pySelf.Borrow(), exception, message))
                 {
                     Exceptions.Clear();
                 }
             }
             catch (PythonException)
             {
-                // such as a message Python can't hold: the exception keeps the args it was created with
+                // the exception keeps the args it was created with
             }
         }
 
