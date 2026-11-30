@@ -7,7 +7,6 @@ using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Threading;
 
 using Python.Runtime.Native;
 
@@ -37,12 +36,9 @@ namespace Python.Runtime
         private static Dictionary<Tuple<string, string>, ModuleBuilder> moduleBuilders;
 
         /// <summary>
-        /// Python objects whose .NET object holds one reference to them, taken in <see cref="tp_finalize"/>,
-        /// with the id of the <see cref="KeptReference"/> that releases it if .NET collects that object
-        /// without finalizing it
+        /// Python objects whose .NET object holds one reference to them, taken in <see cref="tp_finalize"/>
         /// </summary>
-        private static readonly Dictionary<IntPtr, long> KeptByManagedObject = new();
-        private static long lastKeptReferenceId;
+        private static readonly HashSet<IntPtr> KeptByManagedObject = new();
         /// <summary>
         /// Python objects that took back the reference their .NET object kept, in <see cref="ToPython"/>,
         /// while .NET may already be finalizing that .NET object
@@ -65,54 +61,6 @@ namespace Python.Runtime
         /// this keeps it alive as long as the .NET object
         /// </summary>
         private static readonly ConditionalWeakTable<object, CLRObject> WeaklyHeldWrappers = new();
-        /// <summary>
-        /// Keeps the <see cref="KeptReference"/> of a .NET object alive as long as that object
-        /// </summary>
-        private static readonly ConditionalWeakTable<object, KeptReference> KeptReferences = new();
-
-        /// <summary>
-        /// Releases the reference a .NET object kept in <see cref="tp_finalize"/> once .NET collected
-        /// that object without finalizing it, such as after <see cref="GC.SuppressFinalize"/>.
-        /// Holding the .NET object, this gives it back to Python if Python still references it.
-        /// </summary>
-        private sealed class KeptReference
-        {
-            private readonly IntPtr ob;
-            private readonly object inst;
-            private readonly int run = Runtime.GetRun();
-            public readonly long Id = Interlocked.Increment(ref lastKeptReferenceId);
-            private bool waited;
-
-            public KeptReference(IntPtr ob, object inst)
-            {
-                this.ob = ob;
-                this.inst = inst;
-            }
-
-            ~KeptReference()
-            {
-                // .NET may finalize this along with the .NET object, whose finalizer takes the reference:
-                // until that finalizer ran, the .NET object keeps this alive through the next collection
-                if (!waited)
-                {
-                    waited = true;
-                    GC.ReRegisterForFinalize(this);
-                    return;
-                }
-                lock (KeptLock)
-                {
-                    // otherwise, Python or the .NET object's finalizer took the reference
-                    if (!KeptByManagedObject.TryGetValue(ob, out long id) || id != Id)
-                    {
-                        return;
-                    }
-                    KeptByManagedObject.Remove(ob);
-                    ReturnedToPython.Add(ob);
-                }
-                IntPtr pyObj = ob;
-                Finalizer.Instance.AddDerivedFinalizedObject(ref pyObj, run, inst, keptReference: true);
-            }
-        }
 
         static ClassDerivedObject()
         {
@@ -131,7 +79,6 @@ namespace Python.Runtime
                 ReturnedToPython.Clear();
             }
             WeaklyHeldWrappers.Clear();
-            KeptReferences.Clear();
         }
 
         internal ClassDerivedObject(Type tp) : base(tp)
@@ -184,7 +131,7 @@ namespace Python.Runtime
         /// the cycle. .NET may still reference the object, which Python can't see, so instead of letting
         /// the cycle be cleared, the .NET object keeps one reference to the Python object, and the Python
         /// object stops keeping the .NET object alive, as <see cref="tp_dealloc"/> does. Python gets that
-        /// reference back in <see cref="ToPython"/>, and the .NET object releases it when it's finalized or collected.
+        /// reference back in <see cref="ToPython"/>, and the .NET object releases it when it's finalized.
         /// </summary>
         public static void tp_finalize(BorrowedReference ob)
         {
@@ -214,12 +161,10 @@ namespace Python.Runtime
             // the next time Python lets go of the object in a cycle, the GC has to call tp_finalize again
             FinalizedFlagWord(ob) &= ~FinalizedFlag;
             Runtime.XIncref(ob);
-            var kept = new KeptReference(ob.DangerousGetAddress(), self.inst);
             lock (KeptLock)
             {
-                KeptByManagedObject[ob.DangerousGetAddress()] = kept.Id;
+                KeptByManagedObject.Add(ob.DangerousGetAddress());
             }
-            KeptReferences.AddOrUpdate(self.inst, kept);
             // Another object's __del__ may give Python the object back before the cycle is cleared.
             // Tracking resurrection keeps the handle valid until Finalize(IntPtr, object, bool) takes
             // the .NET object back after its finalizer ran.
@@ -1155,14 +1100,8 @@ namespace Python.Runtime
         public static bool PyDeferFinalization(IPythonDerivedType obj)
         {
             var self = GetPyObj(obj);
-            if (!ClassDerivedObject.DeferFinalization(self.RawObj, out bool keptReference)
-                || !Finalizer.Instance.AddDerivedFinalizedObject(ref self.RawObj, self.Run, obj, keptReference))
-            {
-                return false;
-            }
-            // finalized again once nothing references it, which runs the base type's finalizer
-            GC.ReRegisterForFinalize(obj);
-            return true;
+            return ClassDerivedObject.DeferFinalization(self.RawObj, out bool keptReference)
+                && Finalizer.Instance.AddDerivedFinalizedObject(ref self.RawObj, self.Run, obj, keptReference);
         }
 
         public static void PyFinalize(IPythonDerivedType obj)
@@ -1182,8 +1121,7 @@ namespace Python.Runtime
 
         /// <param name="derived">The Python object</param>
         /// <param name="deferred">
-        /// The .NET object, when <see cref="PyDeferFinalization"/> deferred its finalization,
-        /// or .NET collected it without finalizing it
+        /// The .NET object, when <see cref="PyFinalize"/> deferred its finalization
         /// </param>
         /// <param name="keptReference">
         /// The .NET object holds a reference to the Python object, taken in tp_finalize
@@ -1203,6 +1141,8 @@ namespace Python.Runtime
                 {
                     ClassDerivedObject.ReturnToPython(ob, deferred);
                 }
+                // finalized once nothing references it, which runs the base type's finalizer
+                GC.ReRegisterForFinalize(deferred);
                 return;
             }
 
