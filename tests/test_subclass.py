@@ -670,6 +670,100 @@ def test_namespaced_subclass_taken_back_by_python_then_released():
     assert sys.getrefcount(TakenBack) == refcount
 
 
+def test_namespaced_subclass_cycle_passed_from_one_net_owner_to_another():
+    class Node(System.Object):
+        __namespace__ = "test_namespaced_subclass_cycle_passed_from_one_net_owner_to_another"
+
+    refcount = sys.getrefcount(Node)
+    parents = List[System.Object]()
+    children = List[System.Object]()
+    parent, child = Node(), Node()
+    parent.child, child.parent = child, parent
+    child.code = 41
+    parents.Add(parent)
+    del parent, child
+    _release_python_and_net_objects()
+
+    # the child isn't read back from .NET before Python lets go of the cycle again
+    children.Add(parents[0].child)
+    parents.Clear()
+    _release_python_and_net_objects()
+    assert children[0].code == 41
+    assert children[0].parent.child is children[0]
+
+    children.Clear()
+    _release_python_and_net_objects()
+    assert sys.getrefcount(Node) == refcount
+
+
+def test_namespaced_subclass_cycle_with_suppressed_finalizer_is_collected():
+    import gc
+    from System.IO import MemoryStream
+
+    class ClosedStream(MemoryStream):
+        __namespace__ = "test_namespaced_subclass_cycle_with_suppressed_finalizer_is_collected"
+
+    class Payload:
+        pass
+
+    def payloads():
+        return sum(1 for o in gc.get_objects() if type(o) is Payload)
+
+    held = List[System.Object]()
+    for hold in (False, True):
+        stream = ClosedStream()
+        stream.me = stream
+        stream.payload = Payload()
+        # suppresses the .NET finalizer
+        stream.Close()
+        if hold:
+            held.Add(stream)
+        del stream
+
+    _release_python_and_net_objects()
+    assert payloads() == 1
+    assert type(held[0].payload) is Payload
+    assert held[0].me is held[0]
+
+    held.Clear()
+    _release_python_and_net_objects()
+    assert payloads() == 0
+
+
+def test_namespaced_subclass_with_suppressed_finalizer_resurrected_by_python_keeps_net_object():
+    from System.IO import MemoryStream
+
+    class Resurrected(MemoryStream):
+        __namespace__ = "test_namespaced_subclass_with_suppressed_finalizer_resurrected_by_python_keeps_net_object"
+
+        def __init__(self):
+            self.code = 7
+            # suppresses the .NET finalizer
+            self.Close()
+
+    survivors = []
+    _resurrect_through_python(Resurrected, survivors)
+
+    _release_python_and_net_objects()
+    assert survivors[0].GetType().Name == "Resurrected"
+    assert survivors[0].code == 7
+    assert not survivors[0].CanRead
+
+
+def test_namespaced_subclass_del_can_be_assigned():
+    class AssignedDel(System.Object):
+        __namespace__ = "test_namespaced_subclass_del_can_be_assigned"
+
+    class PlainSubclass(AssignedDel):
+        pass
+
+    calls = []
+    for cls in (AssignedDel, PlainSubclass):
+        cls.__del__ = lambda self, cls=cls: calls.append(cls)
+        cls().__del__()
+    assert calls == [AssignedDel, PlainSubclass]
+
+
 @pytest.mark.parametrize("cycle", ["none", "self", "resurrected"])
 def test_namespaced_subclass_runs_base_finalizer_once(cycle):
     from Python.Test import FinalizedConstructorTest

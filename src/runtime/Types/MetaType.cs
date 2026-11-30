@@ -259,7 +259,9 @@ namespace Python.Runtime
             {
                 BorrowedReference dt = Runtime.PyObject_TYPE(descr);
 
-                if (dt == Runtime.PyWrapperDescriptorType
+                // __del__ wraps the tp_finalize of a __namespace__ subclass: Python code may replace it,
+                // as it can define one on any class
+                if ((dt == Runtime.PyWrapperDescriptorType && Runtime.GetManagedString(name) != "__del__")
                     || dt == Runtime.PyMethodType
                     || typeof(ExtensionType).IsInstanceOfType(GetManagedObject(descr))
                 )

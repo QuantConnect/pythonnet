@@ -552,6 +552,10 @@ class GMT(tzinfo):
 
                     if (obType.IsInstanceOfType(tmp) || IsSubclassOfRawGeneric(obType, type))
                     {
+                        if (tmp is IPythonDerivedType)
+                        {
+                            ClassDerivedObject.PassedToManaged(value);
+                        }
                         result = tmp;
                         return true;
                     }
