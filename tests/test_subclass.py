@@ -698,6 +698,42 @@ def test_namespaced_subclass_runs_base_finalizer_once(cycle):
     assert FinalizedConstructorTest.Finalized - before == 1
 
 
+def test_namespaced_subclass_runs_base_finalizer_while_finalizer_disabled():
+    import gc
+    from System import GC
+    from Python.Runtime import Finalizer
+    from Python.Test import FinalizedConstructorTest
+
+    class Finalized(FinalizedConstructorTest):
+        __namespace__ = "test_namespaced_subclass_runs_base_finalizer_while_finalizer_disabled"
+
+        def __init__(self):
+            self.me = self
+
+    before = FinalizedConstructorTest.Finalized
+    held = List[System.Object]()
+    held.Add(Finalized())
+    gc.collect()
+    instance = held[0]
+    instance.me = None
+    del instance
+    # while disabled, a finalized PyObject releases its Python object without the GIL
+    for _ in range(2):
+        gc.collect()
+        GC.Collect()
+        GC.WaitForPendingFinalizers()
+
+    Finalizer.Instance.Enable = False
+    try:
+        held.Clear()
+        for _ in range(3):
+            GC.Collect()
+            GC.WaitForPendingFinalizers()
+        assert FinalizedConstructorTest.Finalized - before == 1
+    finally:
+        Finalizer.Instance.Enable = True
+
+
 @pytest.mark.parametrize("in_cycle", [False, True])
 def test_namespaced_subclass_held_by_net_keeps_its_wrapper(in_cycle):
     class HeldByNet(System.Object):

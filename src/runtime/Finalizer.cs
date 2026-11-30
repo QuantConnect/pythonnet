@@ -154,14 +154,15 @@ namespace Python.Runtime
             obj = IntPtr.Zero;
         }
 
-        internal void AddDerivedFinalizedObject(ref IntPtr derived, int run, object? deferred = null, bool keptReference = false)
+        /// <returns>Whether the object was queued, which it isn't while <see cref="Enable"/> is false</returns>
+        internal bool AddDerivedFinalizedObject(ref IntPtr derived, int run, object? deferred = null, bool keptReference = false)
         {
             if (derived == IntPtr.Zero)
                 throw new ArgumentNullException(nameof(derived));
 
             if (!Enable)
             {
-                return;
+                return false;
             }
 
             var pending = new PendingFinalization
@@ -170,6 +171,7 @@ namespace Python.Runtime
             };
             derived = IntPtr.Zero;
             _derivedQueue.Enqueue(pending);
+            return true;
         }
 
         internal void AddFinalizedBuffer(ref Py_buffer buffer)

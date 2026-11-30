@@ -79,7 +79,6 @@ namespace Python.Runtime
                 ReturnedToPython.Clear();
             }
             WeaklyHeldWrappers.Clear();
-            finalizedFlagOffset = GetFinalizedFlagOffset();
         }
 
         internal ClassDerivedObject(Type tp) : base(tp)
@@ -205,40 +204,12 @@ namespace Python.Runtime
         }
 
         /// <summary>
-        /// The GC's finalized flag: bit 0 of _gc_prev since Python 3.8, of gc_refs before
+        /// The GC's finalized flag, bit 0 of _gc_prev, the last word of the GC header that precedes the object
         /// </summary>
         private const nint FinalizedFlag = 1;
 
-        /// <summary>
-        /// Offset from the object to the GC header word that holds <see cref="FinalizedFlag"/>
-        /// </summary>
-        private static nint finalizedFlagOffset;
-
         private static unsafe ref nint FinalizedFlagWord(BorrowedReference ob)
-            => ref *(nint*)((byte*)ob.DangerousGetAddress() + finalizedFlagOffset);
-
-        private static nint GetFinalizedFlagOffset()
-        {
-            if (Runtime.PyVersion >= new Version(3, 8))
-            {
-                // _gc_prev, the last word of the GC header that precedes the object
-                return -IntPtr.Size;
-            }
-
-            // Python 3.7: gc_refs, the third word of a GC header padded to the platform's
-            // long double alignment. sys.getsizeof adds that header to __sizeof__.
-            using var list = Runtime.PyList_New(0);
-            using var sizeOf = Runtime.PyObject_GetAttrString(list.Borrow(), "__sizeof__");
-            using var noArgs = Runtime.PyTuple_New(0);
-            using var size = Runtime.PyObject_CallObject(sizeOf.BorrowOrThrow(), noArgs.Borrow());
-            using var getSizeOfArgs = Runtime.PyTuple_New(1);
-            Runtime.PyTuple_SetItem(getSizeOfArgs.Borrow(), 0, list.Borrow());
-            using var sizeWithGCHeader = Runtime.PyObject_CallObject(
-                Runtime.PySys_GetObject("getsizeof"), getSizeOfArgs.Borrow());
-            nint gcHeaderSize = Runtime.PyLong_AsSignedSize_t(sizeWithGCHeader.BorrowOrThrow())
-                - Runtime.PyLong_AsSignedSize_t(size.BorrowOrThrow());
-            return -gcHeaderSize + 2 * IntPtr.Size;
-        }
+            => ref *((nint*)ob.DangerousGetAddress() - 1);
 
         private static void ReplaceGCHandle(BorrowedReference ob, CLRObject self, GCHandleType type)
         {
@@ -1118,12 +1089,8 @@ namespace Python.Runtime
         public static bool PyDeferFinalization(IPythonDerivedType obj)
         {
             var self = GetPyObj(obj);
-            if (!ClassDerivedObject.DeferFinalization(self.RawObj, out bool keptReference))
-            {
-                return false;
-            }
-            Finalizer.Instance.AddDerivedFinalizedObject(ref self.RawObj, self.Run, obj, keptReference);
-            return true;
+            return ClassDerivedObject.DeferFinalization(self.RawObj, out bool keptReference)
+                && Finalizer.Instance.AddDerivedFinalizedObject(ref self.RawObj, self.Run, obj, keptReference);
         }
 
         public static void PyFinalize(IPythonDerivedType obj)
