@@ -245,6 +245,25 @@ namespace Python.Runtime
         }
 
         /// <summary>
+        /// The __del__ that wraps the tp_finalize of a __namespace__ subclass. Python code may replace it,
+        /// as it can define one on any class.
+        /// </summary>
+        private static bool IsDerivedClassFinalizer(BorrowedReference descr, BorrowedReference name)
+        {
+            if (Runtime.GetManagedString(name) != "__del__")
+            {
+                return false;
+            }
+            using var declaringType = Runtime.PyObject_GetAttrString(descr, "__objclass__");
+            if (declaringType.IsNull())
+            {
+                Exceptions.Clear();
+                return false;
+            }
+            return GetManagedObject(declaringType.Borrow()) is ClassDerivedObject;
+        }
+
+        /// <summary>
         /// Type __setattr__ implementation for reflected types. Note that this
         /// is slightly different than the standard setattr implementation for
         /// the normal Python metatype (PyTypeType). We need to look first in
@@ -259,7 +278,7 @@ namespace Python.Runtime
             {
                 BorrowedReference dt = Runtime.PyObject_TYPE(descr);
 
-                if (dt == Runtime.PyWrapperDescriptorType
+                if ((dt == Runtime.PyWrapperDescriptorType && !IsDerivedClassFinalizer(descr, name))
                     || dt == Runtime.PyMethodType
                     || typeof(ExtensionType).IsInstanceOfType(GetManagedObject(descr))
                 )

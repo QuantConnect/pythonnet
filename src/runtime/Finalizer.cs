@@ -154,19 +154,24 @@ namespace Python.Runtime
             obj = IntPtr.Zero;
         }
 
-        internal void AddDerivedFinalizedObject(ref IntPtr derived, int run)
+        /// <returns>Whether the object was queued, which it isn't while <see cref="Enable"/> is false</returns>
+        internal bool AddDerivedFinalizedObject(ref IntPtr derived, int run, object? deferred = null, bool keptReference = false)
         {
             if (derived == IntPtr.Zero)
                 throw new ArgumentNullException(nameof(derived));
 
             if (!Enable)
             {
-                return;
+                return false;
             }
 
-            var pending = new PendingFinalization { PyObj = derived, RuntimeRun = run };
+            var pending = new PendingFinalization
+            {
+                PyObj = derived, RuntimeRun = run, Deferred = deferred, KeptReference = keptReference,
+            };
             derived = IntPtr.Zero;
             _derivedQueue.Enqueue(pending);
+            return true;
         }
 
         internal void AddFinalizedBuffer(ref Py_buffer buffer)
@@ -254,7 +259,7 @@ namespace Python.Runtime
                         }
 
 #pragma warning disable CS0618 // Type or member is obsolete. OK for internal use
-                        PythonDerivedType.Finalize(derived.PyObj);
+                        PythonDerivedType.Finalize(derived.PyObj, derived.Deferred, derived.KeptReference);
 #pragma warning restore CS0618 // Type or member is obsolete
 
                         collected++;
@@ -367,6 +372,14 @@ namespace Python.Runtime
         public IntPtr PyObj;
         public BorrowedReference Ref => new(PyObj);
         public int RuntimeRun;
+        /// <summary>
+        /// The .NET object of a Python derived type whose finalization waits until this is handled
+        /// </summary>
+        public object? Deferred;
+        /// <summary>
+        /// <see cref="Deferred"/> holds a reference to <see cref="PyObj"/>
+        /// </summary>
+        public bool KeptReference;
 #if TRACE_ALLOC
         public string StackTrace;
 #endif
