@@ -16,7 +16,7 @@ namespace Python.Runtime
     public class PythonEngine : IDisposable
     {
         private static DelegateManager? delegateManager;
-        private static bool initialized;
+        private static volatile bool initialized;
         private static IntPtr _pythonHome = IntPtr.Zero;
         private static IntPtr _programName = IntPtr.Zero;
         private static IntPtr _pythonPath = IntPtr.Zero;
