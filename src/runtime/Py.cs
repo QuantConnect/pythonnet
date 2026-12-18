@@ -16,14 +16,23 @@ public static class Py
     /// Releases the GIL for the lifetime of the returned scope if Python is initialized and the
     /// current thread holds the GIL; otherwise returns a no-op scope without acquiring the GIL.
     /// </summary>
-    public static AllowThreadsIfHeldState AllowThreadsIfHeld()
+    public static IDisposable AllowThreadsIfHeld()
     {
-        if (!PythonEngine.IsInitialized || !Runtime.IsInitialized || Runtime.PyGILState_Check() == 0)
+        if (!PythonEngine.IsInitialized || !Runtime.IsInitialized)
         {
-            return default;
+            return NoOpDisposable.Instance;
         }
 
-        return new AllowThreadsIfHeldState(PythonEngine.BeginAllowThreads());
+        unsafe
+        {
+            var current = Runtime.PyThreadState_GetUnchecked();
+            if (current == null || current != Runtime.PyGILState_GetThisThreadState())
+            {
+                return NoOpDisposable.Instance;
+            }
+        }
+
+        return new AllowThreadsState();
     }
 
     public static GILState GIL() => PythonEngine.DebugGIL ? new DebugGILState() : new GILState();
@@ -34,30 +43,22 @@ public static class Py
 
     public sealed class AllowThreadsState : IDisposable
     {
-        private readonly IntPtr ts = PythonEngine.BeginAllowThreads();
+        private IntPtr ts = PythonEngine.BeginAllowThreads();
         public void Dispose()
         {
-            PythonEngine.EndAllowThreads(ts);
+            var state = Interlocked.Exchange(ref ts, IntPtr.Zero);
+            if (state != IntPtr.Zero)
+            {
+                PythonEngine.EndAllowThreads(state);
+            }
         }
     }
 
-    public struct AllowThreadsIfHeldState : IDisposable
+    private sealed class NoOpDisposable : IDisposable
     {
-        private IntPtr _ts;
-
-        internal AllowThreadsIfHeldState(IntPtr ts)
-        {
-            _ts = ts;
-        }
-
+        internal static readonly NoOpDisposable Instance = new();
         public void Dispose()
         {
-            var ts = _ts;
-            if (ts != IntPtr.Zero)
-            {
-                _ts = IntPtr.Zero;
-                PythonEngine.EndAllowThreads(ts);
-            }
         }
     }
 
