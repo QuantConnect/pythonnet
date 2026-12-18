@@ -11,6 +11,21 @@ using Python.Runtime.Native;
 public static class Py
 {
     public static IDisposable AllowThreads() => new AllowThreadsState();
+
+    /// <summary>
+    /// Releases the GIL for the lifetime of the returned scope if Python is initialized and the
+    /// current thread holds the GIL; otherwise returns a no-op scope without acquiring the GIL.
+    /// </summary>
+    public static AllowThreadsIfHeldState AllowThreadsIfHeld()
+    {
+        if (!PythonEngine.IsInitialized || !Runtime.IsInitialized || Runtime.PyGILState_Check() == 0)
+        {
+            return default;
+        }
+
+        return new AllowThreadsIfHeldState(PythonEngine.BeginAllowThreads());
+    }
+
     public static GILState GIL() => PythonEngine.DebugGIL ? new DebugGILState() : new GILState();
 
     public static PyModule CreateScope() => new();
@@ -23,6 +38,26 @@ public static class Py
         public void Dispose()
         {
             PythonEngine.EndAllowThreads(ts);
+        }
+    }
+
+    public struct AllowThreadsIfHeldState : IDisposable
+    {
+        private IntPtr _ts;
+
+        internal AllowThreadsIfHeldState(IntPtr ts)
+        {
+            _ts = ts;
+        }
+
+        public void Dispose()
+        {
+            var ts = _ts;
+            if (ts != IntPtr.Zero)
+            {
+                _ts = IntPtr.Zero;
+                PythonEngine.EndAllowThreads(ts);
+            }
         }
     }
 
