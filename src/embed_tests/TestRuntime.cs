@@ -18,6 +18,17 @@ namespace Python.EmbeddingTest
         }
 
         [Test]
+        public static void AllowThreadsIfHeldIsNoOpWhenNotInitialized()
+        {
+            Assert.IsFalse(PythonEngine.IsInitialized);
+            using (Py.AllowThreadsIfHeld())
+            {
+                Assert.IsFalse(PythonEngine.IsInitialized);
+            }
+            Assert.IsFalse(PythonEngine.IsInitialized);
+        }
+
+        [Test]
         public static void Py_IsInitializedValue()
         {
             if (Runtime.Runtime.Py_IsInitialized() == 1)

@@ -53,7 +53,7 @@ namespace Python.Runtime
             return prefix + "python" + suffix + ext;
         }
 
-        private static bool _isInitialized = false;
+        private static volatile bool _isInitialized = false;
         internal static bool IsInitialized => _isInitialized;
         private static bool _typesInitialized = false;
         internal static bool TypeManagerInitialized => _typesInitialized;

@@ -11,6 +11,30 @@ using Python.Runtime.Native;
 public static class Py
 {
     public static IDisposable AllowThreads() => new AllowThreadsState();
+
+    /// <summary>
+    /// Releases the GIL for the lifetime of the returned scope if Python is initialized and the
+    /// current thread holds the GIL; otherwise returns a no-op scope without acquiring the GIL.
+    /// </summary>
+    public static IDisposable AllowThreadsIfHeld()
+    {
+        if (!PythonEngine.IsInitialized || !Runtime.IsInitialized)
+        {
+            return NoOpDisposable.Instance;
+        }
+
+        unsafe
+        {
+            var current = Runtime.PyThreadState_GetUnchecked();
+            if (current == null || current != Runtime.PyGILState_GetThisThreadState())
+            {
+                return NoOpDisposable.Instance;
+            }
+        }
+
+        return new AllowThreadsState();
+    }
+
     public static GILState GIL() => PythonEngine.DebugGIL ? new DebugGILState() : new GILState();
 
     public static PyModule CreateScope() => new();
@@ -19,10 +43,22 @@ public static class Py
 
     public sealed class AllowThreadsState : IDisposable
     {
-        private readonly IntPtr ts = PythonEngine.BeginAllowThreads();
+        private IntPtr ts = PythonEngine.BeginAllowThreads();
         public void Dispose()
         {
-            PythonEngine.EndAllowThreads(ts);
+            var state = Interlocked.Exchange(ref ts, IntPtr.Zero);
+            if (state != IntPtr.Zero)
+            {
+                PythonEngine.EndAllowThreads(state);
+            }
+        }
+    }
+
+    private sealed class NoOpDisposable : IDisposable
+    {
+        internal static readonly NoOpDisposable Instance = new();
+        public void Dispose()
+        {
         }
     }
 
