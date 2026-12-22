@@ -26,12 +26,12 @@ jobs:
         options: --cpus 12 --memory 12g
     steps:
       - name: Checkout pythonnet
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: pythonnet
 
       - name: Checkout Lean
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: QuantConnect/Lean
           path: Lean
